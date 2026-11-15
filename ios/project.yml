@@ -38,6 +38,7 @@ targets:
         UIStatusBarHidden: true
         UIRequiresFullScreen: true
         CADisableMinimumFrameDurationOnPhone: true
+        UIApplicationSupportsIndirectInputEvents: true
         UIViewControllerBasedStatusBarAppearance: false
         NSMicrophoneUsageDescription: "Windows 11 and Antigravity use your iPad microphone for live voice input and audio capture."
         UIBackgroundModes:
