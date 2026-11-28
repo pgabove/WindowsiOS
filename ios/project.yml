@@ -60,6 +60,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: me.ammaar.windowsios
         PRODUCT_NAME: WindowsiOS
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: "Apple Development: Ammaar Reshi (6U8W89GC8D)"
         PROVISIONING_PROFILE_SPECIFIER: "WindowsiOS Duo Dev"
