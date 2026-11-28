@@ -28,6 +28,8 @@ typedef struct HvWinVmConfig {
        Needs firmware with firmware/edk2-ramfb-host-resolution.patch; stock firmware ignores it. */
     uint32_t fb_width;
     uint32_t fb_height;
+    /* iPad addition: open disk1 read/write (a scratch drivers disk the app builds each start). */
+    int disk1_writable;
 } HvWinVmConfig;
 
 int hv_winvm_create(const HvWinVmConfig *cfg, char *err, size_t errlen);
@@ -54,6 +56,9 @@ void hv_winvm_usb_stats(int *kbd_ready, int *tab_ready, uint64_t *delivered);
 void hv_winvm_engine_stats(uint64_t *jit_used_bytes, uint64_t *jit_cap_bytes,
                            uint64_t *jit_full_flushes, uint64_t *wfi_ticks);
 int hv_winvm_share_up(void);
+/* iPad addition: network state. on = the host side (SLIRP) is attached; driver_ok = the guest's
+   driver has started the virtio-net device (Windows loaded NetKVM); frames sent/received by the guest. */
+void hv_winvm_net_status(int *on, int *driver_ok, uint64_t *tx_frames, uint64_t *rx_frames);
 
 HvMachine *hv_winvm_machine(void);
 HvWinVirt *hv_winvm_board(void);

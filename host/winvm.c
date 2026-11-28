@@ -39,6 +39,13 @@ static _Atomic(HvFbDisplay *) display_fb;
 static void (*exit_cb)(int reason);
 
 int hv_winvm_share_up(void) { return share_on; }
+void hv_winvm_net_status(int *on, int *driver_ok, uint64_t *tx_frames, uint64_t *rx_frames) {
+    HvVirtioNet *n = board.net;
+    if (on) *on = net_on;
+    if (driver_ok) *driver_ok = n && (n->vio.status & 4) ? 1 : 0; /* VIRTIO_CONFIG_S_DRIVER_OK */
+    if (tx_frames) *tx_frames = n ? n->tx_frames : 0;
+    if (rx_frames) *rx_frames = n ? n->rx_frames : 0;
+}
 HvMachine *hv_winvm_machine(void) { return &m; }
 HvWinVirt *hv_winvm_board(void) { return &board; }
 
@@ -162,7 +169,7 @@ int hv_winvm_create(const HvWinVmConfig *c, char *err, size_t errlen) {
         d0_ptr = &disk0;
     }
     if (c->disk1 && *c->disk1) {
-        if (hv_disk_open(&disk1, c->disk1, 0, 1) != 0)
+        if (hv_disk_open(&disk1, c->disk1, 0, c->disk1_writable ? 0 : 1) != 0)
             return fail(err, errlen, "Cannot open secondary/installer disk image.");
         d1_ptr = &disk1;
     }

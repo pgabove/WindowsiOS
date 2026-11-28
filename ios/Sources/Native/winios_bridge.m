@@ -5,6 +5,7 @@
 #include "share.h"
 #include "winios_jit.h"
 #include "winios_parts.h"
+#include "winios_fatimg.h"
 #include "winvm.h"
 
 #import <AVFoundation/AVFoundation.h>
@@ -25,6 +26,9 @@ static WinIOSBridge *s_shared_bridge = nil;
     CFAbsoluteTime _bootStartTime;
     uint64_t _configuredRamMB;
     int _configuredCPUs;
+    BOOL _driversDiskAttached;
+    uint64_t _driversDiskFiles;
+    NSString *_driversDiskNote;
     CAMetalLayer *__weak _pendingLayer;
     uint64_t _diagTickCount;
     uint64_t _lastMachTicks;
@@ -534,6 +538,34 @@ static void join_progress_cb(double frac, void *opaque) {
     NSString *installerPath = [dir stringByAppendingPathComponent:@"installer.img"];
     BOOL installerAttached = [[NSFileManager defaultManager] fileExistsAtPath:installerPath];
 
+    /* iPad addition (drivers disk): files in a Drivers folder next to the machine files are put on a small
+       FAT disk, built fresh on each start, and attached as the second NVMe disk with the network left on.
+       Windows shows it as a drive labelled WINDRIVERS. Skipped when installer.img is there. */
+    NSString *driversDisk = nil;
+    _driversDiskAttached = NO;
+    _driversDiskFiles = 0;
+    _driversDiskNote = nil;
+    NSString *driversDir = [dir stringByAppendingPathComponent:@"Drivers"];
+    NSString *driversImg = [NSTemporaryDirectory() stringByAppendingPathComponent:@"winios_drivers.img"];
+    unlink(driversImg.fileSystemRepresentation);
+    BOOL driversIsDir = NO;
+    if (!installerAttached &&
+        [[NSFileManager defaultManager] fileExistsAtPath:driversDir isDirectory:&driversIsDir] && driversIsDir) {
+        char derr[160] = {0};
+        uint64_t nfiles = 0;
+        if (winios_fatimg_build(driversDir.fileSystemRepresentation, driversImg.fileSystemRepresentation,
+                                derr, sizeof derr, &nfiles) != 0) {
+            _driversDiskNote = [NSString stringWithFormat:@"drivers disk not made: %s", derr];
+        } else if (nfiles == 0) {
+            unlink(driversImg.fileSystemRepresentation);
+            _driversDiskNote = @"Drivers folder is empty";
+        } else {
+            driversDisk = driversImg;
+            _driversDiskAttached = YES;
+            _driversDiskFiles = nfiles;
+        }
+    }
+
     _configuredRamMB = ramMB;
     _configuredCPUs = 4;
     uint32_t fbW = 0, fbH = 0;
@@ -543,7 +575,9 @@ static void join_progress_cb(double frac, void *opaque) {
         .code_fd = codePath.fileSystemRepresentation,
         .vars_fd = varsPath.fileSystemRepresentation,
         .disk0 = diskPath.fileSystemRepresentation,
-        .disk1 = installerAttached ? installerPath.fileSystemRepresentation : NULL,
+        .disk1 = installerAttached ? installerPath.fileSystemRepresentation
+                                   : (driversDisk ? driversDisk.fileSystemRepresentation : NULL),
+        .disk1_writable = driversDisk ? 1 : 0,
         .share_dir = sharedDir.fileSystemRepresentation,
         .share_sock = shareSock.fileSystemRepresentation,
         .ncpus = _configuredCPUs,
@@ -582,6 +616,10 @@ static void join_progress_cb(double frac, void *opaque) {
     _vmStatus = [NSString stringWithFormat:@"Running Windows 11 ARM64 (%d vCPUs, %llu MB RAM)", _configuredCPUs, _configuredRamMB];
     if (fbW) _vmStatus = [_vmStatus stringByAppendingFormat:@" - screen %ux%u", fbW, fbH];
     if (installerAttached) _vmStatus = [_vmStatus stringByAppendingString:@" - installer.img attached, network off"];
+    if (_driversDiskAttached)
+        _vmStatus = [_vmStatus stringByAppendingFormat:@" - drivers disk attached (%llu files)", _driversDiskFiles];
+    else if (_driversDiskNote)
+        _vmStatus = [_vmStatus stringByAppendingFormat:@" - %@", _driversDiskNote];
     [[UIApplication sharedApplication] setIdleTimerDisabled:YES];
 
     hv_winvm_start(1, vm_exit_trampoline);
@@ -647,7 +685,10 @@ static void join_progress_cb(double frac, void *opaque) {
     uint64_t usbDelivered = 0;
     uint64_t jitUsedBytes = 0, jitCapBytes = 0, jitFullFlushes = 0, wfiTicks = 0;
     double wfiIdlePct = _lastWfiIdlePct;
+    int netOn = 0, netDriver = 0;
+    uint64_t netTx = 0, netRx = 0;
     if (running) {
+        hv_winvm_net_status(&netOn, &netDriver, &netTx, &netRx);
         hv_winvm_usb_stats(&kbdReady, &tabReady, &usbDelivered);
         hv_winvm_engine_stats(&jitUsedBytes, &jitCapBytes, &jitFullFlushes, &wfiTicks);
         uint64_t nowMach = mach_absolute_time();
@@ -689,6 +730,11 @@ static void join_progress_cb(double frac, void *opaque) {
         @"usb_tab_ready: %d\n"
         @"usb_delivered: %llu\n"
         @"share_up: %d\n"
+        @"net_on: %d\n"
+        @"net_driver: %d\n"
+        @"net_tx_frames: %llu\n"
+        @"net_rx_frames: %llu\n"
+        @"drivers_disk: %d\n"
         @"oauth_safari: %d\n"
         @"hinge_status: %ld\n"
         @"hinge_angle_deg: %.1f\n"
@@ -711,11 +757,39 @@ static void join_progress_cb(double frac, void *opaque) {
         tabReady,
         usbDelivered,
         running ? hv_winvm_share_up() : 0,
+        netOn,
+        netDriver,
+        netTx,
+        netRx,
+        (running && _driversDiskAttached) ? 1 : 0,
         hv_share_url_handler_enabled(),
         (long)hingeStatus,
         hingeDeg,
         pt.width, pt.height, scale];
     [txt writeToFile:statusFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+- (uint64_t)configuredRamMB {
+    return _configuredRamMB;
+}
+
+- (BOOL)networkDriverLoaded {
+    if (!_vmRunning) return NO;
+    int on = 0, ok = 0;
+    hv_winvm_net_status(&on, &ok, NULL, NULL);
+    return on && ok;
+}
+
+- (NSString *)networkStatusText {
+    if (!_vmRunning) return @"Off";
+    int on = 0, ok = 0;
+    hv_winvm_net_status(&on, &ok, NULL, NULL);
+    if (!on) return @"Off";
+    return ok ? @"OK" : @"No driver";
+}
+
+- (BOOL)driversDiskAttached {
+    return _vmRunning && _driversDiskAttached;
 }
 
 - (void)handleVMExitWithReason:(NSString *)reason {

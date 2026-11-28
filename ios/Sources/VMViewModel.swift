@@ -75,6 +75,10 @@ final class VMViewModel: ObservableObject {
     @Published var usbKeyboardReady: Bool = false
     @Published var usbTabletReady: Bool = false
     @Published var usbEventsDelivered: UInt64 = 0
+    @Published var configuredRamMB: UInt64 = 0
+    @Published var networkStatusText: String = "Off"
+    @Published var networkDriverLoaded: Bool = false
+    @Published var driversDiskAttached: Bool = false
 
     // iOS 27.1 UIHinge state (0 = unknown, 1 = closed, 2 = partiallyOpen, 3 = fullyOpen)
     @Published var hingeStatusRaw: Int = 0
@@ -94,6 +98,7 @@ final class VMViewModel: ObservableObject {
         didSet { UserDefaults.standard.set(displayMode, forKey: "WinIOSDisplayMode") }
     }
     @Published var displayModeNotice: Bool = false
+    @Published var networkInfoShown: Bool = false
 
     private var didAutoLaunchAttempt = false
     private var oauthPollTimer: Timer? = nil
@@ -226,6 +231,28 @@ final class VMViewModel: ObservableObject {
         }
     }
 
+    /// Footer text: the RAM Windows actually got, e.g. "8 GB RAM" ("RAM —" until Windows has started).
+    var ramLabel: String {
+        guard configuredRamMB > 0 else { return "RAM —" }
+        let gb = Double(configuredRamMB) / 1024.0
+        return gb == gb.rounded() ? "\(Int(gb)) GB RAM" : String(format: "%.1f GB RAM", gb)
+    }
+
+    /// Explains the Net pill in a sentence or two.
+    var networkInfoText: String {
+        if networkDriverLoaded {
+            return "Windows has loaded its network driver (Red Hat VirtIO Ethernet Adapter)."
+        }
+        if networkStatusText == "Off" {
+            return "Networking is off: Windows isn't running, or installer.img is in the machine folder."
+        }
+        var text = "Windows hasn't loaded its network driver yet. If this stays after Windows reaches the desktop, install NetKVM in Windows (see IPAD.md)."
+        if driversDiskAttached {
+            text += " The Drivers folder is attached as the WINDRIVERS drive."
+        }
+        return text
+    }
+
     func syncFromBridge() {
         let b = WinIOSBridge.shared
         isJITLive = b.isJITLive
@@ -242,6 +269,10 @@ final class VMViewModel: ObservableObject {
         usbKeyboardReady = b.usbKeyboardReady
         usbTabletReady = b.usbTabletReady
         usbEventsDelivered = b.usbEventsDelivered
+        configuredRamMB = b.configuredRamMB
+        networkStatusText = b.networkStatusText
+        networkDriverLoaded = b.networkDriverLoaded
+        driversDiskAttached = b.driversDiskAttached
     }
 
     func onAppBecameActive() {

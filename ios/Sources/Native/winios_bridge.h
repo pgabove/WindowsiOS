@@ -25,6 +25,12 @@ typedef void (^WinIOSStateCallback)(void);
 @property (nonatomic, readonly) BOOL usbKeyboardReady;
 @property (nonatomic, readonly) BOOL usbTabletReady;
 @property (nonatomic, readonly) uint64_t usbEventsDelivered;
+/* iPad additions: guest RAM given to Windows, the network state in a few words ("OK", "No driver", "Off"),
+   and whether the Drivers folder was attached as a disk on this start. */
+@property (nonatomic, readonly) uint64_t configuredRamMB;
+@property (nonatomic, readonly) NSString *networkStatusText;
+@property (nonatomic, readonly) BOOL networkDriverLoaded;
+@property (nonatomic, readonly) BOOL driversDiskAttached;
 @property (nonatomic, assign) BOOL useSafariForGuestLinks;
 @property (nonatomic, copy, nullable) WinIOSStateCallback onStateChanged;
 

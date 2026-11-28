@@ -60,6 +60,11 @@ struct SessionView: View {
                  ? "Every Retina pixel, Windows at 200%. Sharpest, but more work for the iPad. Applies the next time Windows starts (Start > Power > Shut down, then Boot)."
                  : "Half the Retina width and height (a quarter of the pixels), Windows at 100%. Faster and smoother. Applies the next time Windows starts (Start > Power > Shut down, then Boot).")
         }
+        .alert("Network: \(vm.networkStatusText)", isPresented: $vm.networkInfoShown) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(vm.networkInfoText)
+        }
     }
 
     // iPad addition: Windows filling the whole screen (used when the toolbar is hidden in landscape).
@@ -385,7 +390,7 @@ struct SessionView: View {
                     Circle()
                         .fill(vm.isJITLive ? Color.white.opacity(0.75) : Color.orange)
                         .frame(width: 4.5, height: 4.5)
-                    Text("WIN11 ARM64 · 4.5 GB")
+                    Text("WIN11 ARM64 · \(vm.ramLabel) · NET \(vm.networkStatusText.uppercased())")
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.45))
                 }
@@ -540,6 +545,14 @@ struct SessionView: View {
                 studioPillItem(icon: "display", label: vm.displayMode == "sharp" ? "Sharp" : "Smooth") {
                     vm.displayMode = vm.displayMode == "sharp" ? "smooth" : "sharp"
                     vm.displayModeNotice = true
+                }
+
+                studioPillItem(
+                    icon: vm.networkDriverLoaded ? "network" : "network.slash",
+                    label: "Net: \(vm.networkStatusText)",
+                    active: vm.networkDriverLoaded
+                ) {
+                    vm.networkInfoShown = true
                 }
 
                 studioPillItem(icon: "computermouse", label: "R-Click", active: vm.rightClickArmed) {
