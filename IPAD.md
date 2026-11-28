@@ -9,7 +9,7 @@ What this branch adds to WindowsiOS, and how the pieces are built.
 | Windows | Windows 11 26H2 (build 26300) Arm64, from Microsoft's own Media Creation Tool catalog |
 | RAM | 8 GB guest RAM on 16 GB iPads (6 GB, then the stock tiers, as fallbacks) |
 | Internet | virtio-win NetKVM (attestation-signed by Microsoft) installed during Windows setup |
-| Screen | patched UEFI firmware lets the app choose Windows' resolution: **Smooth** = half the iPad's pixels (Windows at 100%), **Sharp** = all of them (Windows at 200%) |
+| Screen | patched UEFI firmware lets the app choose Windows' resolution: **Smooth** = half the iPad's width and height (Windows at 100%), **Sharp** = every pixel (Windows at 200%); on the 11-inch iPad Pro that is 1208x834 and 2420x1668 |
 | Drawing | 120 Hz ProMotion pacing, GPU reads the guest framebuffer directly where possible, crisp nearest-neighbour scaling at 1x/2x, full-screen Windows when the toolbar is hidden |
 | Speed | Windows tuned during setup (`scripts/windows/winios-setup.ps1`): animations, transparency, background apps, Widgets, Copilot, Spotlight and preinstalled extras off; Windows Update asks before downloading; Defender stays on with scans limited to 20% CPU |
 | Delivery | the finished disk is LZFSE-compressed, cut into parts under GitHub's 2 GiB file limit and uploaded to a **draft** release (visible only to people with write access); the app joins and checks the parts |

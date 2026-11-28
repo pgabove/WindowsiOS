@@ -89,7 +89,9 @@ final class MetalCanvasUIView: UIView, UIKeyInput {
     }
 
     private func updateDrawableScale() {
-        let scale = window?.screen.scale ?? UIScreen.main.scale
+        // nativeScale, not scale: with Display Zoom ("More Space") the two differ, and only nativeScale
+        // gives a drawable with one pixel per physical screen pixel (what Sharp/Smooth are sized for).
+        let scale = window?.screen.nativeScale ?? UIScreen.main.nativeScale
         contentScaleFactor = scale
         metalLayer.contentsScale = scale
         let w = max(1.0, bounds.width * scale)

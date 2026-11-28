@@ -58,7 +58,7 @@ struct SessionView: View {
         } message: {
             Text(vm.displayMode == "sharp"
                  ? "Every Retina pixel, Windows at 200%. Sharpest, but more work for the iPad. Applies the next time Windows starts (Start > Power > Shut down, then Boot)."
-                 : "Half the Retina pixels, Windows at 100%. Faster and smoother. Applies the next time Windows starts (Start > Power > Shut down, then Boot).")
+                 : "Half the Retina width and height (a quarter of the pixels), Windows at 100%. Faster and smoother. Applies the next time Windows starts (Start > Power > Shut down, then Boot).")
         }
     }
 
