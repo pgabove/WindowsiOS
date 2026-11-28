@@ -18,8 +18,8 @@ What this branch adds to WindowsiOS, and how the pieces are built.
 
 - **Build iPad IPA** (`build-ipad.yml`): unsigned app, ad-hoc signed with its entitlements, as the artifact `WindowsiOS-iPad-ipa`.
 - **Build UEFI firmware** (`firmware.yml`, `firmware/build.sh`): QEMU's EDK2 build (edk2-stable202408) plus `firmware/edk2-ramfb-host-resolution.patch`.
-- **Provision Windows 11 26H2 image** (`provision-26h2.yml`): builds the installer from Microsoft's ESD, installs Windows under the engine on a GitHub Mac runner, uploads the draft release, then joins/unpacks the uploaded files and boots them at 1376x1032 and 2752x2064 as a check. The live screen of a running job is on the `ci-status` branch.
-- **Display test** (`display-test.yml`): boots the newest draft image with the newest firmware at both resolutions.
+
+The **Provision Windows 11 26H2 image** and **Display test** workflows were removed in commit `6a9f8b7`; they installed Windows on GitHub's runners, which is not what those runners are for.
 
 ## On the iPad
 
