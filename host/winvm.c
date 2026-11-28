@@ -42,10 +42,13 @@ int hv_winvm_share_up(void) { return share_on; }
 void hv_winvm_net_status(int *on, int *driver_ok, uint64_t *tx_frames, uint64_t *rx_frames) {
     HvVirtioNet *n = board.net;
     if (on) *on = net_on;
-    if (driver_ok) *driver_ok = n && (n->vio.status & 4) ? 1 : 0; /* VIRTIO_CONFIG_S_DRIVER_OK */
-    if (tx_frames) *tx_frames = n ? n->tx_frames : 0;
-    if (rx_frames) *rx_frames = n ? n->rx_frames : 0;
+    /* VIRTIO_CONFIG_S_DRIVER_OK (NetKVM), or Windows' inbox UsbNcm has the USB adapter open */
+    if (driver_ok) *driver_ok = ((n && (n->vio.status & 4)) || hv_xhci_ncm_active(board.usb)) ? 1 : 0;
+    if (tx_frames) *tx_frames = hv_net_tx_frames;
+    if (rx_frames) *rx_frames = hv_net_rx_frames;
 }
+
+int hv_winvm_net_usb_active(void) { return hv_xhci_ncm_active(board.usb); }
 HvMachine *hv_winvm_machine(void) { return &m; }
 HvWinVirt *hv_winvm_board(void) { return &board; }
 
@@ -214,8 +217,16 @@ int hv_winvm_create(const HvWinVmConfig *c, char *err, size_t errlen) {
         }
     }
     if (board.net && !c->no_net) {
-        if (hv_net_attach(&m, board.net) == 0) net_on = 1;
-        else fprintf(stderr, "winvm: user-mode SLIRP networking unavailable\n");
+        if (hv_net_attach(&m, board.net) == 0) {
+            net_on = 1;
+            /* iPad addition: the USB NCM adapter shares the NAT; Windows 11 has a driver for it built in. */
+            if (board.usb) {
+                hv_xhci_ncm_set_tx(board.usb, hv_net_usb_transmit, NULL);
+                hv_net_attach_usb(hv_xhci_ncm_receive, board.usb, hv_xhci_ncm_mac);
+            }
+        } else {
+            fprintf(stderr, "winvm: user-mode SLIRP networking unavailable\n");
+        }
     }
     if (board.hda && c->enable_sound) hv_audio_attach_hda(board.hda);
     board.poll = board_poll;
@@ -381,6 +392,22 @@ void hv_winvm_tablet(double x_norm, double y_norm, uint8_t buttons, int8_t wheel
     int ay = (int)(y_norm * 32767.0 + 0.5);
     hv_xhci_tablet(board.usb, ax, ay, buttons, wheel);
 }
+
+void hv_winvm_touch(const uint8_t *packed, int count) {
+    if (!board.usb || !packed || count < 0) return;
+    HvXhciTouch c[HV_XHCI_TOUCH_MAX];
+    int n = 0;
+    for (int i = 0; i < count && n < HV_XHCI_TOUCH_MAX; i++, n++) {
+        const uint8_t *p = packed + 6 * i;
+        c[n].id = p[0];
+        c[n].tip = p[1];
+        c[n].x = (uint16_t)(p[2] | p[3] << 8);
+        c[n].y = (uint16_t)(p[4] | p[5] << 8);
+    }
+    hv_xhci_touch(board.usb, n, c);
+}
+
+int hv_winvm_touch_ready(void) { return hv_xhci_touch_ready(board.usb); }
 
 void hv_winvm_send_ctrl_alt_del(void) {
     if (!board.usb) return;

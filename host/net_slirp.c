@@ -32,6 +32,7 @@
 typedef struct Frame {
     uint32_t len;
     uint8_t *data;
+    int usb_done; /* already handed to the USB adapter (a broadcast still waiting for virtio-net) */
 } Frame;
 
 typedef struct Queue {
@@ -49,6 +50,9 @@ typedef struct Timer {
 
 static Slirp *slirp;
 static HvVirtioNet *net;
+static int (*usb_rx)(void *opaque, const uint8_t *frame, uint32_t len);
+static void *usb_rx_opaque;
+static uint8_t usb_mac[6];
 static HvMachine *machine;
 static Queue to_guest, to_host;
 static int wake_pipe[2];
@@ -186,6 +190,7 @@ static int push(Queue *q, const uint8_t *data, uint32_t len) {
         f->data = malloc(len);
         memcpy(f->data, data, len);
         f->len = len;
+        f->usb_done = 0;
         q->tail++;
     }
     pthread_mutex_unlock(&q->mu);
@@ -360,7 +365,7 @@ static void *net_thread(void *unused) {
         /* What the guest sent since. */
         for (;;) {
             pthread_mutex_lock(&to_host.mu);
-            Frame f = {0, NULL};
+            Frame f = {0, NULL, 0};
             if (to_host.head != to_host.tail) f = to_host.f[to_host.head++ % QUEUE];
             pthread_mutex_unlock(&to_host.mu);
             if (!f.data) break;
@@ -382,16 +387,39 @@ static void transmit(void *opaque, const uint8_t *frame, uint32_t len) {
     }
 }
 
+void hv_net_usb_transmit(void *opaque, const uint8_t *frame, uint32_t len) {
+    transmit(opaque, frame, len);
+}
+
+void hv_net_attach_usb(int (*rx)(void *opaque, const uint8_t *frame, uint32_t len), void *opaque, const uint8_t mac[6]) {
+    memcpy(usb_mac, mac, 6);
+    usb_rx_opaque = opaque;
+    usb_rx = rx;
+}
+
 void hv_net_poll(void) {
-    if (!net) return;
+    if (!net && !usb_rx) return;
     for (;;) {
         pthread_mutex_lock(&to_guest.mu);
-        Frame f = {0, NULL};
+        Frame f = {0, NULL, 0};
         if (to_guest.head != to_guest.tail) f = to_guest.f[to_guest.head % QUEUE];
         pthread_mutex_unlock(&to_guest.mu);
         if (!f.data) return;
-        if (!hv_virtio_net_receive(net, f.data, f.len)) return; /* no buffer posted yet: try again later */
-        hv_net_rx_frames++;
+        /* Which NIC: frames for the USB adapter's MAC go to it, broadcasts to both, the rest to virtio-net
+           (dropped while Windows has no driver for it, instead of holding up everything behind them). */
+        int bcast = f.len >= 6 && (f.data[0] & 1);
+        int to_usb = usb_rx && f.len >= 6 && (bcast || memcmp(f.data, usb_mac, 6) == 0);
+        int to_virtio = net && (net->vio.status & 4) && (bcast || !to_usb);
+        if (to_usb && !f.usb_done) {
+            if (usb_rx(usb_rx_opaque, f.data, f.len)) hv_net_rx_frames++;
+            pthread_mutex_lock(&to_guest.mu);
+            to_guest.f[to_guest.head % QUEUE].usb_done = 1;
+            pthread_mutex_unlock(&to_guest.mu);
+        }
+        if (to_virtio) {
+            if (!hv_virtio_net_receive(net, f.data, f.len)) return; /* no buffer posted yet: try again later */
+            hv_net_rx_frames++;
+        }
         pthread_mutex_lock(&to_guest.mu);
         to_guest.head++;
         pthread_mutex_unlock(&to_guest.mu);

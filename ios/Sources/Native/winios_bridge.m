@@ -792,6 +792,19 @@ static void join_progress_cb(double frac, void *opaque) {
     return _vmRunning && _driversDiskAttached;
 }
 
+- (BOOL)touchscreenReady {
+    return _vmRunning && hv_winvm_touch_ready();
+}
+
+- (BOOL)networkViaUSB {
+    return _vmRunning && hv_winvm_net_usb_active();
+}
+
+- (void)sendTouchContacts:(NSData *)packed count:(NSInteger)count {
+    if (!_vmRunning || count < 0 || packed.length < (NSUInteger)count * 6) return;
+    hv_winvm_touch(packed.bytes, (int)count);
+}
+
 - (void)handleVMExitWithReason:(NSString *)reason {
     _vmRunning = NO;
     [self stopDiagTimer];

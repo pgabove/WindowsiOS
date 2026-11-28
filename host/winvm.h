@@ -52,12 +52,20 @@ void hv_winvm_key_linux(uint16_t code, int down);
  * buttons: bit0=Left, bit1=Right, bit2=Middle; wheel: -127..127. */
 void hv_winvm_tablet(double x_norm, double y_norm, uint8_t buttons, int8_t wheel);
 void hv_winvm_send_ctrl_alt_del(void);
+/* iPad addition: one frame for the USB touch screen. packed holds count records of 6 bytes:
+   contact id (0..127), tip (1 touching, 0 just lifted), x and y (little-endian u16, 0..32767). */
+void hv_winvm_touch(const uint8_t *packed, int count);
+/* 1 once Windows has started the touch screen (its HID touch driver is running). */
+int hv_winvm_touch_ready(void);
+/* 1 while Windows' inbox UsbNcm driver has the USB network adapter open. */
+int hv_winvm_net_usb_active(void);
 void hv_winvm_usb_stats(int *kbd_ready, int *tab_ready, uint64_t *delivered);
 void hv_winvm_engine_stats(uint64_t *jit_used_bytes, uint64_t *jit_cap_bytes,
                            uint64_t *jit_full_flushes, uint64_t *wfi_ticks);
 int hv_winvm_share_up(void);
 /* iPad addition: network state. on = the host side (SLIRP) is attached; driver_ok = the guest's
-   driver has started the virtio-net device (Windows loaded NetKVM); frames sent/received by the guest. */
+   driver has started the virtio-net device (Windows loaded NetKVM) or the USB network adapter (inbox
+   UsbNcm); frames sent/received by the guest on either. */
 void hv_winvm_net_status(int *on, int *driver_ok, uint64_t *tx_frames, uint64_t *rx_frames);
 
 HvMachine *hv_winvm_machine(void);

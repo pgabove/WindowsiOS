@@ -79,6 +79,11 @@ final class VMViewModel: ObservableObject {
     @Published var networkStatusText: String = "Off"
     @Published var networkDriverLoaded: Bool = false
     @Published var driversDiskAttached: Bool = false
+    @Published var networkViaUSB: Bool = false
+    /// Finger touches go to Windows as a real touch screen ("Tablet"), or drive the pointer ("Mouse" / "Trackpad").
+    @Published var windowsTouch: Bool = UserDefaults.standard.object(forKey: "WinIOSWindowsTouch") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(windowsTouch, forKey: "WinIOSWindowsTouch") }
+    }
 
     // iOS 27.1 UIHinge state (0 = unknown, 1 = closed, 2 = partiallyOpen, 3 = fullyOpen)
     @Published var hingeStatusRaw: Int = 0
@@ -241,12 +246,14 @@ final class VMViewModel: ObservableObject {
     /// Explains the Net pill in a sentence or two.
     var networkInfoText: String {
         if networkDriverLoaded {
-            return "Windows has loaded its network driver (Red Hat VirtIO Ethernet Adapter)."
+            return networkViaUSB
+                ? "Windows is online through its built-in USB network driver (UsbNcm). Nothing to install."
+                : "Windows has loaded its network driver (Red Hat VirtIO Ethernet Adapter)."
         }
         if networkStatusText == "Off" {
             return "Networking is off: Windows isn't running, or installer.img is in the machine folder."
         }
-        var text = "Windows hasn't loaded its network driver yet. If this stays after Windows reaches the desktop, install NetKVM in Windows (see IPAD.md)."
+        var text = "Windows hasn't started its built-in USB network driver yet. It does this on its own a few seconds after the desktop appears. If this stays, see No network in Windows in IPAD.md."
         if driversDiskAttached {
             text += " The Drivers folder is attached as the WINDRIVERS drive."
         }
@@ -273,6 +280,7 @@ final class VMViewModel: ObservableObject {
         networkStatusText = b.networkStatusText
         networkDriverLoaded = b.networkDriverLoaded
         driversDiskAttached = b.driversDiskAttached
+        networkViaUSB = b.networkViaUSB
     }
 
     func onAppBecameActive() {

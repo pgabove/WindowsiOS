@@ -31,6 +31,10 @@ typedef void (^WinIOSStateCallback)(void);
 @property (nonatomic, readonly) NSString *networkStatusText;
 @property (nonatomic, readonly) BOOL networkDriverLoaded;
 @property (nonatomic, readonly) BOOL driversDiskAttached;
+/* iPad additions: Windows has its built-in touch screen driver running (finger touches can go to it), and
+   the network runs through the USB adapter that uses Windows' built-in UsbNcm driver. */
+@property (nonatomic, readonly) BOOL touchscreenReady;
+@property (nonatomic, readonly) BOOL networkViaUSB;
 @property (nonatomic, assign) BOOL useSafariForGuestLinks;
 @property (nonatomic, copy, nullable) WinIOSStateCallback onStateChanged;
 
@@ -50,6 +54,8 @@ typedef void (^WinIOSStateCallback)(void);
 
 - (void)sendTabletNormalizedX:(double)x y:(double)y buttons:(uint8_t)buttons wheel:(int8_t)wheel;
 - (void)sendKeyHid:(uint8_t)usage down:(BOOL)down;
+/* One touch screen frame: count records of 6 bytes (id, tip, x lo, x hi, y lo, y hi; x and y 0..32767). */
+- (void)sendTouchContacts:(NSData *)packed count:(NSInteger)count;
 - (void)tapKeyHid:(uint8_t)usage;
 - (void)sendKeyComboWithModifiers:(NSArray<NSNumber *> *)modifiers key:(uint8_t)usage;
 - (void)sendWindowsKey;

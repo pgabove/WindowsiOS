@@ -124,6 +124,101 @@ static const uint8_t tab_config_desc[34] = {
     7, 5, 0x81, 3, 8, 0, 1,                                       /* EP1 IN, 8 bytes max, 1 ms */
 };
 
+/* ---- Port 3: USB HID multi-touch touch screen (iPad addition) ----
+   Windows' inbox HID touch screen stack drives it, so Windows sees a real touch screen: taps, press and
+   hold for right-click, swipes, pinch, the touch keyboard and the touch-friendly layouts all work like on a
+   Surface. Ten contacts, reported in parallel mode, one 64-byte input report (ID 1):
+     per contact (x10): flags (bit 0 Tip Switch, bit 1 Confidence), Contact ID, X (0..32767), Y (0..32767)
+     then Scan Time (100 us units, 16 bits) and Contact Count.
+   Feature report ID 2 is Contact Count Maximum (10).
+   The physical size is the 11-inch M5 iPad Pro's screen in landscape: 2420 x 1668 pixels at 264 ppi,
+   about 23.3 x 16.0 cm, so Windows sizes touch targets and gestures for that screen. */
+#define TOUCH_FINGER \
+    0x05, 0x0d, 0x09, 0x22, 0xa1, 0x02,                         /* Digitizers, Finger, Collection (Logical) */ \
+    0x09, 0x42, 0x09, 0x47, 0x15, 0x00, 0x25, 0x01,             /*   Tip Switch, Confidence, 0..1 */ \
+    0x75, 0x01, 0x95, 0x02, 0x81, 0x02,                         /*   2 bits, Input (Data,Var,Abs) */ \
+    0x95, 0x06, 0x81, 0x03,                                     /*   6 bits padding */ \
+    0x09, 0x51, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, /*   Contact Identifier, 8 bits */ \
+    0x05, 0x01, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x01,       /*   Generic Desktop, 0..32767, 16 bits */ \
+    0x55, 0x0e, 0x65, 0x11, 0x35, 0x00,                         /*   Unit cm, exponent -2 */ \
+    0x46, 0x1a, 0x09, 0x09, 0x30, 0x81, 0x02,                   /*   X, physical 23.30 cm */ \
+    0x46, 0x40, 0x06, 0x09, 0x31, 0x81, 0x02,                   /*   Y, physical 16.00 cm */ \
+    0x65, 0x00, 0x55, 0x00, 0x45, 0x00,                         /*   units off */ \
+    0xc0
+
+static const uint8_t touch_report_desc[] = {
+    0x05, 0x0d,             /* Usage Page (Digitizers) */
+    0x09, 0x04,             /* Usage (Touch Screen) */
+    0xa1, 0x01,             /* Collection (Application) */
+    0x85, 0x01,             /*   Report ID (1) */
+    TOUCH_FINGER, TOUCH_FINGER, TOUCH_FINGER, TOUCH_FINGER, TOUCH_FINGER,
+    TOUCH_FINGER, TOUCH_FINGER, TOUCH_FINGER, TOUCH_FINGER, TOUCH_FINGER,
+    0x05, 0x0d,             /*   Usage Page (Digitizers) */
+    0x55, 0x0c, 0x66, 0x01, 0x10,                   /* Unit exponent -4, unit seconds */
+    0x47, 0xff, 0xff, 0x00, 0x00,                   /* Physical Maximum (65535) */
+    0x27, 0xff, 0xff, 0x00, 0x00,                   /* Logical Maximum (65535) */
+    0x75, 0x10, 0x95, 0x01, 0x09, 0x56, 0x81, 0x02, /* Scan Time, 16 bits */
+    0x65, 0x00, 0x55, 0x00, 0x45, 0x00,             /* units off */
+    0x09, 0x54, 0x15, 0x00, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, /* Contact Count */
+    0x85, 0x02,             /*   Report ID (2) */
+    0x09, 0x55, 0x25, HV_XHCI_TOUCH_MAX, 0xb1, 0x02, /* Contact Count Maximum, Feature */
+    0xc0,                   /* End Collection */
+};
+
+static const uint8_t touch_device_desc[18] = {
+    18, 1, 0x00, 0x02, 0, 0, 0, 64,
+    0x27, 0x06, 0x03, 0x00, /* WindowsiOS USB Touchscreen (0627:0003) */
+    0x00, 0x01, 1, 6, 7, 1,
+};
+
+static const uint8_t touch_config_desc[34] = {
+    9, 2, 34, 0, 1, 1, 0, 0xa0, 50,
+    9, 4, 0, 0, 1, 3, 0, 0, 0,                                    /* HID, no boot protocol */
+    9, 0x21, 0x11, 0x01, 0, 1, 0x22, sizeof touch_report_desc & 0xff, sizeof touch_report_desc >> 8,
+    7, 5, 0x81, 3, HV_XHCI_TOUCH_LEN, 0, 1,                       /* EP1 IN, 64 bytes, 1 ms */
+};
+
+/* ---- Port 4: USB CDC NCM Ethernet (iPad addition) ----
+   Windows 11 drives NCM adapters with its inbox UsbNcm driver, so the network works with nothing to
+   install. Frames go to the same user-mode NAT as virtio-net (10.0.2.x, see net_slirp.c).
+   High speed. Interface 0: CDC control (NCM) with a notification endpoint; interface 1: CDC data, alternate
+   setting 0 with no endpoints, 1 with bulk IN/OUT. Function grouped by an IAD so Windows' composite driver
+   hands the pair to UsbNcm. NTB16 only, no CRC. */
+const uint8_t hv_xhci_ncm_mac[6] = {0x02, 0x57, 0x49, 0x4e, 0x00, 0x02};
+
+static const uint8_t ncm_device_desc[18] = {
+    18, 1, 0x00, 0x02, 0xef, 0x02, 0x01, 64,                      /* Misc / IAD device class */
+    0x27, 0x06, 0x04, 0x00, /* WindowsiOS USB Ethernet (0627:0004) */
+    0x00, 0x01, 1, 8, 9, 1,
+};
+
+static const uint8_t ncm_qualifier_desc[10] = {10, 6, 0x00, 0x02, 0xef, 0x02, 0x01, 64, 1, 0};
+
+#define NCM_CFG_LEN (9 + 8 + 9 + 5 + 5 + 13 + 6 + 7 + 9 + 9 + 7 + 7)
+static const uint8_t ncm_config_desc[NCM_CFG_LEN] = {
+    9, 2, NCM_CFG_LEN, 0, 2, 1, 0, 0xc0, 50,
+    8, 0x0b, 0, 2, 0x02, 0x0d, 0x00, 0,                           /* IAD: interfaces 0-1, CDC NCM */
+    9, 4, 0, 0, 1, 0x02, 0x0d, 0x00, 0,                           /* interface 0: CDC control, NCM */
+    5, 0x24, 0x00, 0x10, 0x01,                                    /* Header, CDC 1.10 */
+    5, 0x24, 0x06, 0, 1,                                          /* Union: control 0, data 1 */
+    13, 0x24, 0x0f, 10, 0, 0, 0, 0, 0xea, 0x05, 0, 0, 0,          /* Ethernet: MAC string 10, 1514 bytes */
+    6, 0x24, 0x1a, 0x00, 0x01, 0x00,                              /* NCM 1.0, basic requests only */
+    7, 5, 0x83, 3, 16, 0, 9,                                      /* EP3 IN interrupt, 16 bytes */
+    9, 4, 1, 0, 0, 0x0a, 0x00, 0x01, 0,                           /* interface 1 alt 0: data, no endpoints */
+    9, 4, 1, 1, 2, 0x0a, 0x00, 0x01, 0,                           /* interface 1 alt 1: data, NTB */
+    7, 5, 0x81, 2, 0x00, 0x02, 0,                                 /* EP1 IN bulk, 512 bytes */
+    7, 5, 0x02, 2, 0x00, 0x02, 0,                                 /* EP2 OUT bulk, 512 bytes */
+};
+
+#define NCM_NTB_IN_MAX 16384u
+#define NCM_NTB_OUT_MAX 16384u
+/* Every host must accept IN NTBs of at least 2048 bytes (dwNtbInMaxSize minimum); we stay within that
+   whatever input size it sets, so SET_NTB_INPUT_SIZE needs no handling. */
+#define NCM_NTB_IN_SEND 2048u
+#define NCM_DCI_IN 3
+#define NCM_DCI_OUT 4
+#define NCM_DCI_NOTIFY 7
+
 static const char *const strings[] = {
     NULL,
     "WindowsiOS",
@@ -131,6 +226,11 @@ static const char *const strings[] = {
     "KBD01",
     "WindowsiOS USB Tablet",
     "TAB01",
+    "WindowsiOS USB Touchscreen",
+    "TCH01",
+    "WindowsiOS USB Ethernet",
+    "NCM01",
+    "0257494E0002",
 };
 
 static int xlog(void) {
@@ -264,25 +364,64 @@ static void set_ep_state(HvXhci *x, int slot, int dci, uint32_t state) {
 
 /* ---- control requests for Port 1 (Keyboard) and Port 2 (Tablet) ---- */
 
+static void ncm_queue_note(HvXhci *x, const uint8_t *note, uint8_t len) {
+    if (x->nntail - x->nnhead >= 4) return;
+    uint32_t i = x->nntail++ % 4;
+    memcpy(x->ncm_notes[i], note, len);
+    x->ncm_note_len[i] = len;
+}
+
+static void ncm_set_link(HvXhci *x, int up) {
+    pthread_mutex_lock(&x->mu);
+    x->ncm_link = up;
+    x->nnhead = x->nntail = 0;
+    if (up) {
+        /* CONNECTION_SPEED_CHANGE (1 Gbit/s both ways), then NETWORK_CONNECTION (connected). */
+        static const uint8_t speed[16] = {0xa1, 0x2a, 0, 0, 0, 0, 8, 0, 0x00, 0xca, 0x9a, 0x3b, 0x00, 0xca, 0x9a, 0x3b};
+        static const uint8_t conn[8] = {0xa1, 0x00, 1, 0, 0, 0, 0, 0};
+        ncm_queue_note(x, speed, 16);
+        ncm_queue_note(x, conn, 8);
+    } else {
+        while (x->nhead != x->ntail) free(x->ncm_rx[x->nhead++ % HV_XHCI_NCM_QUEUE]);
+    }
+    pthread_mutex_unlock(&x->mu);
+    hv_machine_wake(x->m);
+}
+
+static void put16(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8);
+}
+
+static void put32(uint8_t *p, uint32_t v) {
+    put16(p, v), put16(p + 2, v >> 16);
+}
+
 static int control(HvXhci *x, HvXhciSlot *sl, const uint8_t setup[8], uint8_t *out, int max) {
     int is_tab = sl->port == 2;
+    int is_touch = sl->port == 3;
+    int is_ncm = sl->port == 4;
+    int is_hid = !is_ncm;
     uint8_t type = setup[0], req = setup[1];
     uint16_t value = (uint16_t)(setup[2] | setup[3] << 8);
+    uint16_t index = (uint16_t)(setup[4] | setup[5] << 8);
     if (xlog()) fprintf(stderr, "xhci port %d: request %02x %02x value %04x len %u\n", sl->port, type, req, value, setup[6] | setup[7] << 8);
 
     const uint8_t *src = NULL;
     int len = 0;
     uint8_t tmp[128];
 
-    const uint8_t *dev_d = is_tab ? tab_device_desc : kbd_device_desc;
-    const uint8_t *cfg_d = is_tab ? tab_config_desc : kbd_config_desc;
-    const uint8_t *rep_d = is_tab ? tab_report_desc : kbd_report_desc;
-    int rep_d_len = is_tab ? (int)sizeof(tab_report_desc) : (int)sizeof(kbd_report_desc);
+    const uint8_t *dev_d = kbd_device_desc, *cfg_d = kbd_config_desc, *rep_d = kbd_report_desc;
+    int rep_d_len = (int)sizeof(kbd_report_desc);
+    if (is_tab) dev_d = tab_device_desc, cfg_d = tab_config_desc, rep_d = tab_report_desc, rep_d_len = (int)sizeof(tab_report_desc);
+    if (is_touch) dev_d = touch_device_desc, cfg_d = touch_config_desc, rep_d = touch_report_desc, rep_d_len = (int)sizeof(touch_report_desc);
+    if (is_ncm) dev_d = ncm_device_desc, cfg_d = ncm_config_desc, rep_d = NULL, rep_d_len = 0;
+    int cfg_len = cfg_d[2] | cfg_d[3] << 8;
 
     if (type == 0x80 && req == 6) { /* GET_DESCRIPTOR (device) */
         uint8_t dt = value >> 8, idx = value & 0xff;
         if (dt == 1) src = dev_d, len = 18;
-        else if (dt == 2) src = cfg_d, len = 34;
+        else if (dt == 2) src = cfg_d, len = cfg_len;
+        else if (dt == 6 && is_ncm) src = ncm_qualifier_desc, len = 10;
         else if (dt == 3) {
             if (idx == 0) {
                 tmp[0] = 4, tmp[1] = 3, tmp[2] = 0x09, tmp[3] = 0x04;
@@ -296,6 +435,7 @@ static int control(HvXhci *x, HvXhciSlot *sl, const uint8_t setup[8], uint8_t *o
             } else return -1;
         } else return -1;
     } else if (type == 0x81 && req == 6) { /* GET_DESCRIPTOR (interface): HID, report */
+        if (!is_hid) return -1;
         if ((value >> 8) == 0x22) src = rep_d, len = rep_d_len;
         else if ((value >> 8) == 0x21) src = cfg_d + 18, len = 9;
         else return -1;
@@ -307,12 +447,45 @@ static int control(HvXhci *x, HvXhciSlot *sl, const uint8_t setup[8], uint8_t *o
         src = tmp, len = 1;
     } else if (type == 0x00 && req == 9) { /* SET_CONFIGURATION */
         sl->configured = value & 0xff;
+        memset(sl->alt, 0, sizeof sl->alt);
+        if (is_ncm) ncm_set_link(x, 0);
         return 0;
     } else if (type == 0x81 && req == 10) { /* GET_INTERFACE */
-        tmp[0] = 0;
+        tmp[0] = sl->alt[index & 3];
         src = tmp, len = 1;
+    } else if (type == 0x01 && req == 11) { /* SET_INTERFACE */
+        sl->alt[index & 3] = (uint8_t)value;
+        if (is_ncm && (index & 0xff) == 1) ncm_set_link(x, value == 1);
+        return 0;
+    } else if (is_ncm && type == 0xa1) { /* CDC NCM class requests (IN) */
+        memset(tmp, 0, 32);
+        switch (req) {
+        case 0x80: /* GET_NTB_PARAMETERS */
+            put16(tmp + 0, 0x1c);
+            put16(tmp + 2, 1);                /* NTB16 only */
+            put32(tmp + 4, NCM_NTB_IN_MAX);
+            put16(tmp + 8, 4);                /* wNdpInDivisor */
+            put16(tmp + 10, 0);               /* wNdpInPayloadRemainder */
+            put16(tmp + 12, 4);               /* wNdpInAlignment */
+            put32(tmp + 16, NCM_NTB_OUT_MAX);
+            put16(tmp + 20, 4);               /* wNdpOutDivisor */
+            put16(tmp + 22, 0);               /* wNdpOutPayloadRemainder */
+            put16(tmp + 24, 4);               /* wNdpOutAlignment */
+            put16(tmp + 26, 0);               /* wNtbOutMaxDatagrams: no limit */
+            src = tmp, len = 0x1c;
+            break;
+        case 0x83: src = tmp, len = 2; break;                                   /* GET_NTB_FORMAT: NTB16 */
+        case 0x85: put32(tmp, NCM_NTB_IN_MAX); src = tmp, len = 4; break;       /* GET_NTB_INPUT_SIZE */
+        case 0x87: put16(tmp, 1514); src = tmp, len = 2; break;                 /* GET_MAX_DATAGRAM_SIZE */
+        case 0x89: src = tmp, len = 2; break;                                   /* GET_CRC_MODE: none */
+        default: return -1;
+        }
     } else if (type == 0xa1 && req == 1) { /* GET_REPORT */
         if (is_tab) src = x->tab_state, len = 6;
+        else if (is_touch && (value >> 8) == 3) { /* feature: Contact Count Maximum */
+            tmp[0] = 2, tmp[1] = HV_XHCI_TOUCH_MAX;
+            src = tmp, len = 2;
+        } else if (is_touch) src = x->touch_state, len = HV_XHCI_TOUCH_LEN;
         else src = x->state, len = 8;
     } else if (type == 0xa1 && req == 2) { /* GET_IDLE */
         tmp[0] = sl->idle;
@@ -342,7 +515,7 @@ static void run_ep0(HvXhci *x, int slot) {
     HvXhciRing *r = &sl->ep[1];
     uint32_t trb[4];
     uint64_t at;
-    uint8_t setup[8], reply[256];
+    uint8_t setup[8], reply[1024];
     int reply_len = 0, reply_off = 0, stalled = 0, td_short = 0;
     uint32_t edtla = 0;
     while (ring_peek(x, r, trb, &at)) {
@@ -425,46 +598,58 @@ static void run_ep0(HvXhci *x, int slot) {
     }
 }
 
-static int deliver_hid_in(HvXhci *x, int slot, const uint8_t *report, uint32_t rep_len) {
-    HvXhciRing *r = &x->slots[slot].ep[HID_DCI_IN];
+/* Hands one IN transfer (report, or an NCM NTB) to the next TD on an IN endpoint. The data is spread over
+   the TD's chained TRBs (a buffer that crosses a page arrives as several); if it ends early, the TRB where
+   it ends reports a short packet and the rest of the TD is skipped. Returns 0 if no TD is posted. */
+static int deliver_in(HvXhci *x, int slot, int dci, const uint8_t *report, uint32_t rep_len) {
+    HvXhciRing *r = &x->slots[slot].ep[dci];
     uint32_t trb[4];
     uint64_t at;
     while (ring_peek(x, r, trb, &at)) {
         int type = (trb[3] >> 10) & 0x3f;
         int ioc = (trb[3] >> 5) & 1;
-        int ch = (trb[3] >> 4) & 1;
-        int isp = (trb[3] >> 2) & 1;
         if (type != TRB_NORMAL) {
             ring_advance(r);
             if (type == TRB_EVENT_DATA && ioc) {
                 uint64_t ev = (uint64_t)trb[1] << 32 | trb[0];
-                transfer_event_ed(x, (int)(trb[2] >> 22), ev, CC_SUCCESS, 0, slot, HID_DCI_IN);
+                transfer_event_ed(x, (int)(trb[2] >> 22), ev, CC_SUCCESS, 0, slot, dci);
             } else if (ioc) {
-                transfer_event(x, at, CC_SUCCESS, 0, slot, HID_DCI_IN);
+                transfer_event(x, at, CC_SUCCESS, 0, slot, dci);
             }
             continue;
         }
-        uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
-        uint32_t want = trb[2] & 0x1ffff;
-        uint32_t n = want < rep_len ? want : rep_len;
-        if (n) wr(x, buf, report, n);
-        int short_pkt = n < want;
-        uint32_t edtla = n;
-        ring_advance(r);
-        if (ioc || (isp && short_pkt))
-            transfer_event(x, at, short_pkt ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, HID_DCI_IN);
-        while (ch && ring_peek(x, r, trb, &at)) {
-            int t2 = (trb[3] >> 10) & 0x3f;
-            int ioc2 = (trb[3] >> 5) & 1;
-            ch = (trb[3] >> 4) & 1;
+        uint32_t off = 0, edtla = 0;
+        int short_pkt = 0;
+        for (;;) {
+            type = (trb[3] >> 10) & 0x3f;
+            ioc = (trb[3] >> 5) & 1;
+            int ch = (trb[3] >> 4) & 1;
+            int isp = (trb[3] >> 2) & 1;
             ring_advance(r);
-            if (t2 == TRB_EVENT_DATA && ioc2) {
-                uint64_t ev = (uint64_t)trb[1] << 32 | trb[0];
-                transfer_event_ed(x, (int)(trb[2] >> 22), ev, short_pkt ? CC_SHORT_PACKET : CC_SUCCESS, edtla, slot, HID_DCI_IN);
+            if (type == TRB_NORMAL) {
+                uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
+                uint32_t want = trb[2] & 0x1ffff;
+                uint32_t left = rep_len - off;
+                uint32_t n = short_pkt ? 0 : (want < left ? want : left);
+                if (n) wr(x, buf, report + off, n);
+                off += n;
+                edtla += n;
+                if (!short_pkt && n < want) {
+                    short_pkt = 1;
+                    if (ioc || isp) transfer_event(x, at, CC_SHORT_PACKET, want - n, slot, dci);
+                } else if (ioc) {
+                    transfer_event(x, at, short_pkt ? CC_SHORT_PACKET : CC_SUCCESS, want - n, slot, dci);
+                }
+            } else if (type == TRB_EVENT_DATA) {
+                if (ioc) {
+                    uint64_t ev = (uint64_t)trb[1] << 32 | trb[0];
+                    transfer_event_ed(x, (int)(trb[2] >> 22), ev, short_pkt ? CC_SHORT_PACKET : CC_SUCCESS, edtla, slot, dci);
+                }
                 edtla = 0;
-            } else if (ioc2) {
-                transfer_event(x, at, short_pkt ? CC_SHORT_PACKET : CC_SUCCESS, 0, slot, HID_DCI_IN);
+            } else if (ioc) {
+                transfer_event(x, at, short_pkt ? CC_SHORT_PACKET : CC_SUCCESS, 0, slot, dci);
             }
+            if (!ch || !ring_peek(x, r, trb, &at)) break;
         }
         return 1;
     }
@@ -478,7 +663,7 @@ static void run_ep_in(HvXhci *x) {
         int slot = x->kbd_slot;
         while (x->rhead != x->rtail) {
             const uint8_t *rep = x->reports[x->rhead % HV_XHCI_REPORTS];
-            if (!deliver_hid_in(x, slot, rep, 8)) break;
+            if (!deliver_in(x, slot, HID_DCI_IN, rep, 8)) break;
             x->rhead++;
             x->delivered++;
             if (xlog() && x->delivered <= 24)
@@ -490,12 +675,157 @@ static void run_ep_in(HvXhci *x) {
         int slot = x->tab_slot;
         while (x->thead != x->ttail) {
             const uint8_t *rep = x->tab_reports[x->thead % HV_XHCI_REPORTS];
-            if (!deliver_hid_in(x, slot, rep, 6)) break;
+            if (!deliver_in(x, slot, HID_DCI_IN, rep, 6)) break;
             x->thead++;
             x->delivered++;
             if (xlog() && x->delivered <= 24)
                 fprintf(stderr, "xhci: delivered tab report #%llu (btn=%02x)\n", (unsigned long long)x->delivered, rep[0]);
         }
+    }
+    /* Port 3: Touch screen */
+    if (x->touch_slot && x->slots[x->touch_slot].ep_running[HID_DCI_IN]) {
+        int slot = x->touch_slot;
+        while (x->chead != x->ctail) {
+            if (!deliver_in(x, slot, HID_DCI_IN, x->touch_reports[x->chead % HV_XHCI_TOUCH_REPORTS], HV_XHCI_TOUCH_LEN)) break;
+            x->chead++;
+            x->delivered++;
+        }
+    }
+    /* Port 4: NCM network */
+    if (x->ncm_slot) {
+        HvXhciSlot *sl = &x->slots[x->ncm_slot];
+        if (sl->ep_running[NCM_DCI_NOTIFY]) {
+            while (x->nnhead != x->nntail) {
+                uint32_t i = x->nnhead % 4;
+                if (!deliver_in(x, x->ncm_slot, NCM_DCI_NOTIFY, x->ncm_notes[i], x->ncm_note_len[i])) break;
+                x->nnhead++;
+            }
+        }
+        if (sl->ep_running[NCM_DCI_IN] && x->ncm_link) {
+            static uint8_t ntb[NCM_NTB_IN_SEND];
+            while (x->nhead != x->ntail) {
+                /* Pack as many waiting frames as fit in one NTB16 of at most NCM_NTB_IN_SEND bytes:
+                   NTH16 at 0, NDP16 at 12, then the datagrams, each 4-byte aligned. */
+                uint32_t k = 0, total = 0;
+                for (;;) {
+                    if (x->nhead + k == x->ntail || k == 16) break;
+                    uint32_t ndp_len = 8 + 4 * (k + 2);
+                    uint32_t t = 12 + ndp_len;
+                    for (uint32_t j = 0; j <= k; j++) t = ((t + 3) & ~3u) + x->ncm_rx_len[(x->nhead + j) % HV_XHCI_NCM_QUEUE];
+                    if (t > NCM_NTB_IN_SEND) break;
+                    total = t;
+                    k++;
+                }
+                if (!k) { /* a frame too big for any NTB we may send: drop it */
+                    free(x->ncm_rx[x->nhead++ % HV_XHCI_NCM_QUEUE]);
+                    continue;
+                }
+                memset(ntb, 0, 12 + 8 + 4 * (k + 1));
+                uint32_t ndp_len = 8 + 4 * (k + 1);
+                put32(ntb, 0x484d434e);                     /* "NCMH" */
+                put16(ntb + 4, 12);
+                put16(ntb + 6, x->ncm_seq);
+                put16(ntb + 8, total);
+                put16(ntb + 10, 12);
+                put32(ntb + 12, 0x304d434e);                /* "NCM0" */
+                put16(ntb + 16, ndp_len);
+                put16(ntb + 18, 0);
+                uint32_t o = 12 + ndp_len;
+                for (uint32_t j = 0; j < k; j++) {
+                    uint32_t q = (x->nhead + j) % HV_XHCI_NCM_QUEUE;
+                    uint32_t pad = ((o + 3) & ~3u) - o;
+                    memset(ntb + o, 0, pad);
+                    o += pad;
+                    memcpy(ntb + o, x->ncm_rx[q], x->ncm_rx_len[q]);
+                    put16(ntb + 20 + 4 * j, o);
+                    put16(ntb + 22 + 4 * j, x->ncm_rx_len[q]);
+                    o += x->ncm_rx_len[q];
+                }
+                if (!deliver_in(x, x->ncm_slot, NCM_DCI_IN, ntb, total)) break;
+                x->ncm_seq++;
+                for (uint32_t j = 0; j < k; j++) free(x->ncm_rx[x->nhead++ % HV_XHCI_NCM_QUEUE]);
+                x->ncm_rx_frames += k;
+            }
+        }
+    }
+    pthread_mutex_unlock(&x->mu);
+}
+
+static uint16_t le16(const uint8_t *p) {
+    return (uint16_t)(p[0] | p[1] << 8);
+}
+
+static uint32_t le32(const uint8_t *p) {
+    return (uint32_t)le16(p) | (uint32_t)le16(p + 2) << 16;
+}
+
+/* An NTB16 the guest sent: hand each datagram to the network. */
+static void ncm_parse_out(HvXhci *x, const uint8_t *b, uint32_t len) {
+    if (len < 12 || le32(b) != 0x484d434e || le16(b + 4) != 12) return;
+    uint32_t blen = le16(b + 8);
+    if (!blen || blen > len) blen = len;
+    uint32_t ndp = le16(b + 10);
+    for (int guard = 0; ndp && guard < 32 && ndp + 8 <= blen; guard++) {
+        uint32_t sig = le32(b + ndp);
+        if (sig != 0x304d434e && sig != 0x314d434e) return; /* "NCM0" / "NCM1" (CRC) */
+        uint32_t crc = sig == 0x314d434e ? 4 : 0;
+        uint32_t nlen = le16(b + ndp + 4), next = le16(b + ndp + 6);
+        uint32_t end = ndp + nlen < blen ? ndp + nlen : blen;
+        for (uint32_t o = ndp + 8; o + 4 <= end; o += 4) {
+            uint32_t di = le16(b + o), dl = le16(b + o + 2);
+            if (!di || !dl) break;
+            if (dl > crc) dl -= crc;
+            if (di + dl > blen || dl < 14 || dl > 1522) continue;
+            x->ncm_tx_frames++;
+            if (x->ncm_tx) x->ncm_tx(x->ncm_tx_opaque, b + di, dl);
+        }
+        ndp = next;
+    }
+}
+
+/* Bulk OUT: gather each complete TD (one NTB) and parse it. */
+static void run_ncm_out(HvXhci *x, int slot) {
+    pthread_mutex_lock(&x->mu);
+    HvXhciRing *r = &x->slots[slot].ep[NCM_DCI_OUT];
+    uint32_t trb[4];
+    uint64_t at;
+    for (;;) {
+        /* Look ahead: only take a TD once its last TRB (chain bit clear) is posted. */
+        HvXhciRing look = *r;
+        int complete = 0, guard = 0;
+        while (guard++ < 256 && ring_peek(x, &look, trb, &at)) {
+            ring_advance(&look);
+            if (!((trb[3] >> 4) & 1)) {
+                complete = 1;
+                break;
+            }
+        }
+        if (!complete) break;
+        uint32_t got = 0, edtla = 0;
+        for (;;) {
+            if (!ring_peek(x, r, trb, &at)) break;
+            int type = (trb[3] >> 10) & 0x3f;
+            int ioc = (trb[3] >> 5) & 1;
+            int ch = (trb[3] >> 4) & 1;
+            ring_advance(r);
+            if (type == TRB_NORMAL) {
+                uint64_t buf = (uint64_t)trb[1] << 32 | trb[0];
+                uint32_t want = trb[2] & 0x1ffff;
+                uint32_t room = HV_XHCI_NCM_OUT_MAX - got;
+                uint32_t n = want < room ? want : room;
+                if (n && x->ncm_out) rd(x, buf, x->ncm_out + got, n);
+                got += n;
+                edtla += want;
+                if (ioc) transfer_event(x, at, CC_SUCCESS, 0, slot, NCM_DCI_OUT);
+            } else if (type == TRB_EVENT_DATA) {
+                if (ioc) transfer_event_ed(x, (int)(trb[2] >> 22), (uint64_t)trb[1] << 32 | trb[0], CC_SUCCESS, edtla, slot, NCM_DCI_OUT);
+                edtla = 0;
+            } else if (ioc) {
+                transfer_event(x, at, CC_SUCCESS, 0, slot, NCM_DCI_OUT);
+            }
+            if (!ch) break;
+        }
+        if (x->ncm_out && got) ncm_parse_out(x, x->ncm_out, got);
     }
     pthread_mutex_unlock(&x->mu);
 }
@@ -534,6 +864,8 @@ static int address_device(HvXhci *x, int slot, uint64_t input, int bsr) {
     x->slots[slot].idle = 0;
     if (port == 1) x->kbd_slot = slot;
     else if (port == 2) x->tab_slot = slot;
+    else if (port == 3) x->touch_slot = slot;
+    else if (port == 4) x->ncm_slot = slot;
     init_ring_from_ctx(x, slot, 1);
     return CC_SUCCESS;
 }
@@ -603,6 +935,11 @@ static void run_commands(HvXhci *x) {
             if (slot >= 1 && slot <= HV_XHCI_SLOTS) {
                 if (slot == x->kbd_slot) x->kbd_slot = 0;
                 if (slot == x->tab_slot) x->tab_slot = 0;
+                if (slot == x->touch_slot) x->touch_slot = 0;
+                if (slot == x->ncm_slot) {
+                    x->ncm_slot = 0;
+                    x->ncm_link = 0;
+                }
                 memset(&x->slots[slot], 0, sizeof x->slots[slot]);
             }
             break;
@@ -669,6 +1006,8 @@ static void run_commands(HvXhci *x) {
                 x->slots[slot].configured = 0;
                 x->slots[slot].protocol = 1;
                 x->slots[slot].idle = 0;
+                memset(x->slots[slot].alt, 0, sizeof x->slots[slot].alt);
+                if (slot == x->ncm_slot) x->ncm_link = 0;
             }
             break;
         }
@@ -686,7 +1025,8 @@ static void run_commands(HvXhci *x) {
 
 static void ports_connect_init(HvXhci *x) {
     for (int p = 0; p < HV_XHCI_PORTS; p++) {
-        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | ((uint32_t)SPEED_FULL << PORT_SPEED_SHIFT) | (7u << PORT_PLS_SHIFT);
+        uint32_t speed = p == 3 ? SPEED_HIGH : SPEED_FULL; /* port 4 (NCM) is high speed */
+        x->portsc[p] = PORT_PP | PORT_CCS | PORT_CSC | (speed << PORT_SPEED_SHIFT) | (7u << PORT_PLS_SHIFT);
     }
 }
 
@@ -727,6 +1067,9 @@ static void reset(HvXhci *x) {
     memset(x->slots, 0, sizeof x->slots);
     x->kbd_slot = 0;
     x->tab_slot = 0;
+    x->touch_slot = 0;
+    x->ncm_slot = 0;
+    x->ncm_link = 0;
     ports_connect_init(x);
     update_irq(x);
 }
@@ -889,7 +1232,8 @@ static void bar_write(HvPciDev *d, int bar, uint64_t off, uint64_t v, unsigned s
             if (state != 1) set_ep_state(x, slot, dci, 1);
             x->slots[slot].ep_running[dci] = 1;
             if (dci == 1) run_ep0(x, slot);
-            else if (dci == HID_DCI_IN) run_ep_in(x);
+            else if (dci == HID_DCI_IN || dci == NCM_DCI_NOTIFY) run_ep_in(x);
+            else if (dci == NCM_DCI_OUT && slot == x->ncm_slot) run_ncm_out(x, slot);
         }
     }
 }
@@ -974,14 +1318,99 @@ void hv_xhci_key_linux(HvXhci *x, uint16_t code, int down) {
     if (code < 256) hv_xhci_key(x, linux_to_hid[code], down);
 }
 
+void hv_xhci_touch(HvXhci *x, int count, const HvXhciTouch *c) {
+    if (!x) return;
+    uint8_t rep[HV_XHCI_TOUCH_LEN] = {0};
+    rep[0] = 1; /* report ID */
+    int k = 0;
+    for (int i = 0; i < count && k < HV_XHCI_TOUCH_MAX; i++, k++) {
+        uint8_t *p = rep + 1 + 6 * k;
+        int cx = c[i].x > 32767 ? 32767 : c[i].x, cy = c[i].y > 32767 ? 32767 : c[i].y;
+        p[0] = (uint8_t)((c[i].tip ? 1 : 0) | 2); /* Tip Switch, Confidence */
+        p[1] = c[i].id & 0x7f;
+        p[2] = (uint8_t)cx, p[3] = (uint8_t)(cx >> 8);
+        p[4] = (uint8_t)cy, p[5] = (uint8_t)(cy >> 8);
+    }
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint32_t scan = (uint32_t)(((uint64_t)ts.tv_sec * 10000u + (uint64_t)ts.tv_nsec / 100000u) & 0xffff);
+    rep[61] = (uint8_t)scan, rep[62] = (uint8_t)(scan >> 8);
+    rep[63] = (uint8_t)k;
+
+    pthread_mutex_lock(&x->mu);
+    memcpy(x->touch_state, rep, sizeof rep);
+    /* Pure movement while the previous frame still waits: replace it (same contacts, same tips). */
+    if (x->ctail != x->chead) {
+        uint8_t *prev = x->touch_reports[(x->ctail - 1) % HV_XHCI_TOUCH_REPORTS];
+        int same = prev[63] == rep[63];
+        for (int j = 0; same && j < k; j++)
+            same = prev[1 + 6 * j] == rep[1 + 6 * j] && prev[2 + 6 * j] == rep[2 + 6 * j];
+        if (same) {
+            memcpy(prev, rep, sizeof rep);
+            pthread_mutex_unlock(&x->mu);
+            hv_machine_wake(x->m);
+            return;
+        }
+    }
+    if (x->ctail - x->chead < HV_XHCI_TOUCH_REPORTS)
+        memcpy(x->touch_reports[x->ctail++ % HV_XHCI_TOUCH_REPORTS], rep, sizeof rep);
+    pthread_mutex_unlock(&x->mu);
+    hv_machine_wake(x->m);
+}
+
+int hv_xhci_touch_ready(HvXhci *x) {
+    if (!x) return 0;
+    pthread_mutex_lock(&x->mu);
+    int s = x->touch_slot;
+    int ok = s >= 1 && s <= HV_XHCI_SLOTS && x->slots[s].ep_running[HID_DCI_IN];
+    pthread_mutex_unlock(&x->mu);
+    return ok;
+}
+
+void hv_xhci_ncm_set_tx(HvXhci *x, void (*tx)(void *opaque, const uint8_t *frame, uint32_t len), void *opaque) {
+    if (!x) return;
+    pthread_mutex_lock(&x->mu);
+    x->ncm_tx = tx;
+    x->ncm_tx_opaque = opaque;
+    pthread_mutex_unlock(&x->mu);
+}
+
+int hv_xhci_ncm_receive(void *xhci, const uint8_t *frame, uint32_t len) {
+    HvXhci *x = xhci;
+    if (!x || !len || len > 1522) return 0;
+    pthread_mutex_lock(&x->mu);
+    int ok = x->ncm_link && x->ntail - x->nhead < HV_XHCI_NCM_QUEUE;
+    if (ok) {
+        uint8_t *copy = malloc(len);
+        if (copy) {
+            memcpy(copy, frame, len);
+            x->ncm_rx[x->ntail % HV_XHCI_NCM_QUEUE] = copy;
+            x->ncm_rx_len[x->ntail % HV_XHCI_NCM_QUEUE] = (uint16_t)len;
+            x->ntail++;
+        } else {
+            ok = 0;
+        }
+    }
+    pthread_mutex_unlock(&x->mu);
+    if (ok) hv_machine_wake(x->m);
+    return ok;
+}
+
+int hv_xhci_ncm_active(HvXhci *x) {
+    return x && x->ncm_slot && x->ncm_link;
+}
+
 void hv_xhci_poll(HvXhci *x) {
-    if (!x || (x->rhead == x->rtail && x->thead == x->ttail)) return;
+    if (!x || (x->rhead == x->rtail && x->thead == x->ttail && x->chead == x->ctail &&
+               x->nhead == x->ntail && x->nnhead == x->nntail))
+        return;
     run_ep_in(x);
 }
 
 HvXhci *hv_xhci_create(HvMachine *m, HvPcie *bus) {
     HvXhci *x = calloc(1, sizeof *x);
     x->m = m;
+    x->ncm_out = malloc(HV_XHCI_NCM_OUT_MAX);
     pthread_mutex_init(&x->mu, NULL);
     hv_pci_init(&x->pci, 0x1b36, 0x000d, 0x0c033000u, 0x1af4, 0x1100);
     x->pci.opaque = x;

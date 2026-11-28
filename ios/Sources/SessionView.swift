@@ -73,6 +73,7 @@ struct SessionView: View {
             trackpadMode: $vm.trackpadMode,
             rightClickArmed: $vm.rightClickArmed,
             keyboardVisible: $vm.systemKeyboardVisible,
+            windowsTouch: vm.windowsTouch,
             onThreeFingerTap: {
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
                     vm.controlBarVisible.toggle()
@@ -152,6 +153,7 @@ struct SessionView: View {
                         trackpadMode: $vm.trackpadMode,
                         rightClickArmed: $vm.rightClickArmed,
                         keyboardVisible: .constant(false),
+                        windowsTouch: vm.windowsTouch,
                         onThreeFingerTap: {
                             withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
                                 vm.postureMode = .fullScreen
@@ -350,6 +352,7 @@ struct SessionView: View {
                 trackpadMode: $vm.trackpadMode,
                 rightClickArmed: $vm.rightClickArmed,
                 keyboardVisible: $vm.systemKeyboardVisible,
+                windowsTouch: vm.windowsTouch,
                 onThreeFingerTap: {
                     withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) {
                         vm.controlBarVisible.toggle()
@@ -534,12 +537,21 @@ struct SessionView: View {
                     vm.systemKeyboardVisible.toggle()
                 }
 
+                // Fingers: Tablet (Windows touch screen) -> Mouse (tap to click) -> Trackpad (relative pointer).
                 studioPillItem(
-                    icon: vm.trackpadMode ? "rectangle.and.hand.point.up.left" : "hand.tap",
-                    label: vm.trackpadMode ? "Trackpad" : "Touch",
-                    active: vm.trackpadMode
+                    icon: vm.windowsTouch ? "hand.point.up.left" : (vm.trackpadMode ? "rectangle.and.hand.point.up.left" : "hand.tap"),
+                    label: vm.windowsTouch ? "Tablet" : (vm.trackpadMode ? "Trackpad" : "Mouse"),
+                    active: vm.windowsTouch || vm.trackpadMode
                 ) {
-                    vm.trackpadMode.toggle()
+                    if vm.windowsTouch {
+                        vm.windowsTouch = false
+                        vm.trackpadMode = false
+                    } else if !vm.trackpadMode {
+                        vm.trackpadMode = true
+                    } else {
+                        vm.trackpadMode = false
+                        vm.windowsTouch = true
+                    }
                 }
 
                 studioPillItem(icon: "display", label: vm.displayMode == "sharp" ? "Sharp" : "Smooth") {

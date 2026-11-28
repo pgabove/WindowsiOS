@@ -9,6 +9,9 @@ final class MetalCanvasUIView: UIView, UIKeyInput {
 
     var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
     var trackpadMode: Bool = false
+    /// Tablet mode: fingers go to Windows as a real touch screen (its inbox HID touch driver), so taps,
+    /// press and hold, swipes, pinch and the touch keyboard behave as on a Windows tablet.
+    var windowsTouch: Bool = true
     var rightClickArmed: Bool = false
     var onRightClickConsumed: (() -> Void)?
     var onThreeFingerTap: (() -> Void)?
@@ -19,6 +22,12 @@ final class MetalCanvasUIView: UIView, UIKeyInput {
     private var panLastPoint: CGPoint = .zero
     private var scrollAccum: CGFloat = 0
     private let tapHaptic = UIImpactFeedbackGenerator(style: .light)
+    /// Finger gestures that drive the pointer; they stand down while fingers go to the touch screen.
+    private var pointerGestures: [UIGestureRecognizer] = []
+    /// Fingers currently down on the Windows touch screen, with their contact ids and last positions.
+    private var touchIds: [ObjectIdentifier: UInt8] = [:]
+    private var touchPoints: [ObjectIdentifier: (UInt16, UInt16)] = [:]
+    private var nextTouchId: UInt8 = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -61,10 +70,16 @@ final class MetalCanvasUIView: UIView, UIKeyInput {
         let scrollPan = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerScroll(_:)))
         scrollPan.minimumNumberOfTouches = 2
         scrollPan.maximumNumberOfTouches = 2
-        if #available(iOS 13.4, *) {
-            scrollPan.allowedScrollTypesMask = .all
-        }
         addGestureRecognizer(scrollPan)
+
+        // Magic Keyboard trackpad and mouse-wheel scrolling: scroll events only (no touches), so it works
+        // in every mode, Tablet included, and two-finger scrolling on the trackpad scrolls Windows.
+        let trackpadScroll = UIPanGestureRecognizer(target: self, action: #selector(handleTwoFingerScroll(_:)))
+        trackpadScroll.allowedTouchTypes = []
+        if #available(iOS 13.4, *) {
+            trackpadScroll.allowedScrollTypesMask = .all
+        }
+        addGestureRecognizer(trackpadScroll)
 
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.45
@@ -88,9 +103,71 @@ final class MetalCanvasUIView: UIView, UIKeyInput {
             NSNumber(value: UITouch.TouchType.direct.rawValue),
             NSNumber(value: UITouch.TouchType.pencil.rawValue),
         ]
-        for gr in [singleTap, twoFingerTap, threeFingerTap, dragPan, longPress] as [UIGestureRecognizer] {
+        for gr in [singleTap, twoFingerTap, threeFingerTap, dragPan, scrollPan, longPress] as [UIGestureRecognizer] {
             gr.allowedTouchTypes = fingers
         }
+        // The three-finger tap (show or hide the toolbar) stays in every mode.
+        pointerGestures = [singleTap, twoFingerTap, dragPan, scrollPan, longPress]
+    }
+
+    /// Fingers go to the Windows touch screen when Tablet is on and Windows has its touch driver running.
+    /// An armed R-Click still turns the next tap into a right-click with the pointer.
+    private var tabletActive: Bool {
+        windowsTouch && !rightClickArmed && WinIOSBridge.shared.touchscreenReady
+    }
+
+    override func gestureRecognizerShouldBegin(_ gr: UIGestureRecognizer) -> Bool {
+        if pointerGestures.contains(where: { $0 === gr }) && (tabletActive || !touchIds.isEmpty) {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(gr)
+    }
+
+    private static func isFinger(_ t: UITouch) -> Bool {
+        t.type == .direct || t.type == .pencil
+    }
+
+    private func touchPoint(_ t: UITouch) -> (UInt16, UInt16) {
+        let (nx, ny) = normalizedPoint(for: t.location(in: self))
+        return (UInt16(min(32767.0, max(0.0, nx * 32767.0)).rounded()),
+                UInt16(min(32767.0, max(0.0, ny * 32767.0)).rounded()))
+    }
+
+    /// One frame for the touch screen: every finger still down, plus the ones in `lifted` once with the tip up.
+    private func sendTouchFrame(lifted: Set<ObjectIdentifier> = []) {
+        var data = Data(capacity: touchIds.count * 6)
+        var count = 0
+        for (key, id) in touchIds.sorted(by: { $0.value < $1.value }) {
+            guard count < 10, let p = touchPoints[key] else { continue }
+            let tip: UInt8 = lifted.contains(key) ? 0 : 1
+            data.append(contentsOf: [id, tip, UInt8(p.0 & 0xff), UInt8(p.0 >> 8), UInt8(p.1 & 0xff), UInt8(p.1 >> 8)])
+            count += 1
+        }
+        if count > 0 { WinIOSBridge.shared.sendTouchContacts(data, count: count) }
+        for key in lifted {
+            touchIds[key] = nil
+            touchPoints[key] = nil
+        }
+    }
+
+    /// Returns true if these finger touches went to the touch screen.
+    private func routeFingers(_ touches: Set<UITouch>, began: Bool = false, lifted: Bool = false) -> Bool {
+        let fingers = touches.filter(Self.isFinger)
+        guard !fingers.isEmpty else { return false }
+        if began {
+            guard tabletActive || !touchIds.isEmpty else { return false }
+            for t in fingers where touchIds[ObjectIdentifier(t)] == nil && touchIds.count < 10 {
+                var id = nextTouchId
+                while touchIds.values.contains(id) { id = (id + 1) & 0x7f }
+                nextTouchId = (id + 1) & 0x7f
+                touchIds[ObjectIdentifier(t)] = id
+            }
+        }
+        let mine = fingers.filter { touchIds[ObjectIdentifier($0)] != nil }
+        guard !mine.isEmpty else { return false }
+        for t in mine { touchPoints[ObjectIdentifier(t)] = touchPoint(t) }
+        sendTouchFrame(lifted: lifted ? Set(mine.map { ObjectIdentifier($0) }) : [])
+        return true
     }
 
     override func didMoveToWindow() {
@@ -156,6 +233,7 @@ final class MetalCanvasUIView: UIView, UIKeyInput {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         keepKeyboardFocus()
+        if routeFingers(touches, began: true) { return }
         guard let t = touches.first(where: { $0.type == .indirectPointer }) else {
             return super.touchesBegan(touches, with: event)
         }
@@ -165,6 +243,7 @@ final class MetalCanvasUIView: UIView, UIKeyInput {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if routeFingers(touches) { return }
         guard let t = touches.first(where: { $0.type == .indirectPointer }) else {
             return super.touchesMoved(touches, with: event)
         }
@@ -173,6 +252,7 @@ final class MetalCanvasUIView: UIView, UIKeyInput {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if routeFingers(touches, lifted: true) { return }
         guard let t = touches.first(where: { $0.type == .indirectPointer }) else {
             return super.touchesEnded(touches, with: event)
         }
@@ -182,6 +262,7 @@ final class MetalCanvasUIView: UIView, UIKeyInput {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if routeFingers(touches, lifted: true) { return }
         guard touches.contains(where: { $0.type == .indirectPointer }) else {
             return super.touchesCancelled(touches, with: event)
         }
@@ -408,6 +489,7 @@ struct MetalDisplayView: UIViewRepresentable {
     @Binding var trackpadMode: Bool
     @Binding var rightClickArmed: Bool
     @Binding var keyboardVisible: Bool
+    var windowsTouch: Bool = true
     var onThreeFingerTap: () -> Void
 
     func makeUIView(context: Context) -> MetalCanvasUIView {
@@ -421,6 +503,7 @@ struct MetalDisplayView: UIViewRepresentable {
 
     func updateUIView(_ uiView: MetalCanvasUIView, context: Context) {
         uiView.trackpadMode = trackpadMode
+        uiView.windowsTouch = windowsTouch
         uiView.rightClickArmed = rightClickArmed
         uiView.onThreeFingerTap = onThreeFingerTap
         // Keys only shows or hides the on-screen keyboard; keyboard focus stays on the screen.
