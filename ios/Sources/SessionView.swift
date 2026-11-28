@@ -374,7 +374,7 @@ struct SessionView: View {
     private func surfaceStudioFooterStrip(viewportSize: CGSize) -> some View {
         VStack(spacing: 10) {
             HStack {
-                Text("DEVICE_NAME = SURFACE_DUO_ULTRA")
+                Text("DEVICE_NAME = IPAD_PRO_ARM64")
                     .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                     .tracking(1.1)
                     .foregroundStyle(Color(red: 0.72, green: 0.80, blue: 0.95).opacity(0.55))
@@ -623,7 +623,7 @@ struct SessionView: View {
                     .foregroundStyle(.white)
             }
 
-            Text("DEVICE_NAME = IPHONE_DUO_ARM64")
+            Text("DEVICE_NAME = IPAD_PRO_ARM64")
                 .font(.system(size: 10, weight: .regular, design: .monospaced))
                 .tracking(1.4)
                 .foregroundStyle(Color(red: 0.72, green: 0.82, blue: 1.0).opacity(0.65))

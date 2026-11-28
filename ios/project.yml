@@ -39,7 +39,7 @@ targets:
         UIRequiresFullScreen: true
         CADisableMinimumFrameDurationOnPhone: true
         UIViewControllerBasedStatusBarAppearance: false
-        NSMicrophoneUsageDescription: "Windows 11 and Antigravity use your iPhone Duo microphone for live voice input and audio capture."
+        NSMicrophoneUsageDescription: "Windows 11 and Antigravity use your iPad microphone for live voice input and audio capture."
         UIBackgroundModes:
           - audio
         UISupportedInterfaceOrientations:
